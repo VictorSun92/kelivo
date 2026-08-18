@@ -542,7 +542,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     //  _p('AIHubMix', 'AIHubMix', enabled: false, models: 0),
     // _p('Ollama', 'Ollama', enabled: true, models: 0),
     // _p('GitHub', 'GitHub', enabled: false, models: 0),
-  ];
+  ].where((p) => SettingsProvider.isBuiltInProvider(p.keyName)).toList();
 
   List<_ProviderGroupingRowVM> _buildProviderGroupingRows({
     required AppLocalizations l10n,
