@@ -1294,9 +1294,7 @@ class NativeBrowserEngine implements BrowserEngine {
           : NavigationActionPolicy.CANCEL;
     }
     if (_workspace?.owns(url) == true) return NavigationActionPolicy.ALLOW;
-    if (url.toString() == 'about:blank' ||
-        url.scheme == 'http' ||
-        url.scheme == 'https') {
+    if (_isWebNavigation(url)) {
       if (action.isForMainFrame && _renderedDocumentUrl != null) {
         // Some backends consult policy for loadHtml's first load at its base
         // URL. That is initialization, not a replacement. Subsequent links
@@ -1312,9 +1310,15 @@ class NativeBrowserEngine implements BrowserEngine {
       }
       return NavigationActionPolicy.ALLOW;
     }
-    _emit(BrowserPageState(error: 'Unsupported navigation: ${url.scheme}'));
+    if (action.isForMainFrame) {
+      _emit(BrowserPageState(error: 'Unsupported navigation: ${url.scheme}'));
+    }
     return NavigationActionPolicy.CANCEL;
   }
+
+  // Frames commonly load about:srcdoc or about:blank#..., which reach no host.
+  static bool _isWebNavigation(Uri url) =>
+      url.scheme == 'about' || url.scheme == 'http' || url.scheme == 'https';
 
   Future<bool> _onCreateWindow(
     InAppWebViewController controller,
@@ -1323,9 +1327,7 @@ class NativeBrowserEngine implements BrowserEngine {
     if (_workspace?.app != null) return false;
     final url = action.request.url;
     if (url != null &&
-        url.toString() != 'about:blank' &&
-        url.scheme != 'http' &&
-        url.scheme != 'https' &&
+        !_isWebNavigation(url) &&
         _workspace?.owns(url) != true) {
       return false;
     }

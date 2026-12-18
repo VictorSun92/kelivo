@@ -1223,6 +1223,34 @@ void main() {
   });
 
   test(
+    'frame about documents load and frame scheme rejections stay silent',
+    () async {
+      const url = 'https://page.example';
+      final tab = await service.createTab(url: url);
+      await service.evaluateJavascript('1', tabId: tab.id);
+      final native = platform.views.single;
+      await native.start(url);
+      await native.stop(url);
+      for (final frame in ['about:srcdoc', 'about:blank#frame']) {
+        expect(
+          await native.policy(frame, mainFrame: false),
+          NavigationActionPolicy.ALLOW,
+        );
+      }
+      expect(
+        await native.policy('intent://app', mainFrame: false),
+        NavigationActionPolicy.CANCEL,
+      );
+      expect(service.requireTab(tab.id).error, isNull);
+      expect(
+        await native.policy('intent://app'),
+        NavigationActionPolicy.CANCEL,
+      );
+      expect(service.requireTab(tab.id).error, contains('intent'));
+    },
+  );
+
+  test(
     'explicit stop settles loading without showing its cancellation',
     () async {
       const url = 'https://pending.example';
