@@ -6452,6 +6452,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Не закрывать боковую панель при выборе темы';
 
   @override
+  String get displaySettingsPagePreviewTopicOnLongPressTitle =>
+      'Показывать предпросмотр при долгом нажатии на тему';
+
+  @override
   String get displaySettingsPageKeepAssistantListExpandedOnSidebarCloseTitle =>
       'Не сворачивать список ассистентов при закрытии боковой панели';
 
