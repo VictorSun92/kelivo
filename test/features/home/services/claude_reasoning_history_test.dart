@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -533,5 +534,199 @@ void main() {
       isFalse,
     );
     expect(history.single.containsKey('tool_calls'), isFalse);
+  });
+
+  group('a reply from another source keeps its tool rounds', () {
+    const modelId = 'claude-sonnet-4-6';
+    final config = claudeConfig(baseUrl: officialBaseUrl);
+
+    /// The history blocks Claude receives after [reply].
+    Future<List<Object?>> sent(
+      ChatMessage reply, {
+      Map<String, String> artifacts = const {},
+    }) async {
+      final builder = MessageBuilderService(
+        chatService: ChatService(),
+        contextProvider: _Context(),
+        providerArtifactLookup: (_, kind) => artifacts[kind],
+      );
+      final body = await captureClaudeRequestBody(
+        config: config,
+        modelId: modelId,
+        messages: builder.buildApiMessages(
+          messages: [
+            ChatMessage(role: 'user', content: 'hello', conversationId: 'c'),
+            reply,
+            ChatMessage(
+              role: 'user',
+              content: 'Continue.',
+              conversationId: 'c',
+            ),
+          ],
+          versionSelections: const {},
+          currentConversation: null,
+          includeToolMessages: true,
+          claudeSource: (providerId: config.id, modelId: modelId),
+        ),
+      );
+      final messages = body['messages'] as List;
+      expect(messages.first, {'role': 'user', 'content': 'hello'});
+      expect(messages.last, {'role': 'user', 'content': 'Continue.'});
+      return messages.sublist(1, messages.length - 1);
+    }
+
+    ChatMessage reply(
+      List<MessagePart> parts, {
+      String providerId = 'other-provider',
+      String modelId = 'other-model',
+    }) => ChatMessage(
+      role: 'assistant',
+      conversationId: 'c',
+      providerId: providerId,
+      modelId: modelId,
+      parts: parts,
+    );
+
+    ToolCallPart call(String id, String? result, [Map? metadata]) =>
+        ToolCallPart(
+          jsonEncode({
+            'id': id,
+            'name': 'create_memory',
+            'arguments': {'content': id},
+            'content': result,
+            'metadata': ?metadata,
+          }),
+        );
+
+    Map<String, dynamic> assistant(String text, String id) => {
+      'role': 'assistant',
+      'content': [
+        {'type': 'text', 'text': text},
+        clientCall(id, id),
+      ],
+    };
+
+    Map<String, dynamic> result(String id, String content) => {
+      'role': 'user',
+      'content': [
+        {'type': 'tool_result', 'tool_use_id': id, 'content': content},
+      ],
+    };
+
+    for (final source in [
+      (providerId: 'other-provider', modelId: modelId),
+      (providerId: config.id, modelId: 'claude-opus-4-6'),
+    ]) {
+      test('recorded by Claude as $source', () async {
+        final exchange = await captureClaudeExchange(
+          config: config,
+          modelId: source.modelId,
+          tools: _tools,
+          onToolCall: (name, args, {toolCallId}) async => 'saved $toolCallId',
+          replies: [
+            {
+              'content': [
+                _thinking,
+                {'type': 'text', 'text': 'Reading.'},
+                hostedCall('srvtoolu_1', 'https://example.com'),
+                hostedResult('srvtoolu_1', 'https://example.com'),
+                clientCall('a', 'a'),
+              ],
+              'stop_reason': 'tool_use',
+            },
+            {
+              'content': [
+                {'type': 'text', 'text': 'Now b.'},
+                clientCall('b', 'b'),
+              ],
+              'stop_reason': 'tool_use',
+            },
+            {
+              'content': [_text],
+              'stop_reason': 'end_turn',
+            },
+          ],
+        );
+        final history = await sent(
+          reply(
+            StreamChunkHandler.collect(exchange.chunks).parts,
+            providerId: source.providerId,
+            modelId: source.modelId,
+          ),
+          artifacts: {
+            for (final artifact
+                in exchange.chunks.whereType<ProviderArtifact>())
+              artifact.kind: artifact.payload,
+          },
+        );
+        // The other source's thinking and hosted blocks are opaque here, so the
+        // hosted call replays as an ordinary one.
+        final [first, firstResults, ...rest] = history.cast<Map>();
+        expect(first['content'], [
+          {'type': 'text', 'text': 'Reading.'},
+          {
+            ...hostedCall('srvtoolu_1', 'https://example.com'),
+            'type': 'tool_use',
+          },
+          clientCall('a', 'a'),
+        ]);
+        expect((firstResults['content'] as List).map((b) => b['tool_use_id']), [
+          'srvtoolu_1',
+          'a',
+        ]);
+        expect(rest, [
+          assistant('Now b.', 'b'),
+          result('b', 'saved b'),
+          {'role': 'assistant', 'content': 'Answer.'},
+        ]);
+      });
+    }
+
+    test('up to a call that never finished', () async {
+      expect(
+        await sent(
+          reply([
+            const TextPart('First a.'),
+            call('a', 'found a'),
+            const AssistantRoundEndPart(),
+            const TextPart('Now b.'),
+            call('b', null),
+          ]),
+        ),
+        [
+          assistant('First a.', 'a'),
+          result('a', 'found a'),
+          {'role': 'assistant', 'content': 'Now b.'},
+        ],
+      );
+    });
+
+    test('without the native responses older cards carry', () async {
+      Map<String, dynamic> recorded(String id) => {
+        'anthropic': {
+          'responses': [
+            [_thinking, clientCall(id, id)],
+          ],
+        },
+      };
+      expect(
+        await sent(
+          reply([
+            const TextPart('First a.'),
+            call('a', 'found a', recorded('a')),
+            const TextPart('Now b.'),
+            call('b', 'found b', recorded('b')),
+            const TextPart('Done.'),
+          ]),
+        ),
+        [
+          assistant('First a.', 'a'),
+          result('a', 'found a'),
+          assistant('Now b.', 'b'),
+          result('b', 'found b'),
+          {'role': 'assistant', 'content': 'Done.'},
+        ],
+      );
+    });
   });
 }

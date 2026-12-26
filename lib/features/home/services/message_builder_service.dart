@@ -85,6 +85,18 @@ void _removeGoogleToolSignatures(Map<String, dynamic> message) {
   }
 }
 
+/// Drops the native Claude responses that older tool cards carry themselves.
+void _removeClaudeToolRecords(Map<String, dynamic> message) {
+  final calls = message['tool_calls'] as List?;
+  for (final target in [message, ...?calls?.cast<Map<String, dynamic>>()]) {
+    final metadata = target['metadata'];
+    if (metadata is Map && metadata.containsKey('anthropic')) {
+      // Copy the map so replay never alters persisted tool data.
+      target['metadata'] = {...metadata}..remove('anthropic');
+    }
+  }
+}
+
 /// Result of §7.6 memory-prefix resolution.
 ///
 /// [persistHash] separates "leave the stored hash alone" from "store [hash]".
@@ -383,7 +395,8 @@ class MessageBuilderService {
   /// Receives projected history and collapses versions. Attachments come from parts.
   /// [preserveToolTurns] replays each persisted tool round as its own turn.
   /// [responsesScope] selects native Responses replay for matching artifacts.
-  /// [claudeSource] keeps ordinary Claude blocks on their original model.
+  /// [claudeSource] keeps ordinary Claude blocks on their original model, and
+  /// replays the tool rounds of every other reply as [preserveToolTurns] does.
   /// [googleProviderId] limits Gemini signatures to their original provider.
   List<Map<String, dynamic>> buildApiMessages({
     required List<ChatMessage> messages,
@@ -531,10 +544,15 @@ class MessageBuilderService {
         assistantReasoningContent = _reasoningContentForToolContinuation(m);
         reasoningDetails = _reasoningDetailsForApi(m);
       }
-      if (includeToolMessages && m.role == 'assistant' && preserveToolTurns) {
+      // Only its own model can replay a Claude turn artifact, which records the
+      // rounds. Replies from other sources rebuild them from the stored parts.
+      if (includeToolMessages &&
+          m.role == 'assistant' &&
+          (preserveToolTurns || omitClaudeSignatures)) {
         final history = buildAssistantToolHistory(m.parts);
         _restoreDelegateReports(m, history.messages, alreadyDelivered);
         for (final message in history.messages) {
+          if (omitClaudeSignatures) _removeClaudeToolRecords(message);
           identify(message, m.id);
           ContextSegmentTags.replaceWithSingle(
             message,
@@ -570,7 +588,6 @@ class MessageBuilderService {
               final metadata = e['metadata'] is Map
                   ? Map<String, dynamic>.from(e['metadata'] as Map)
                   : null;
-              if (omitClaudeSignatures) metadata?.remove('anthropic');
               final name = (e['name'] ?? '').toString().trim();
               if (name.isEmpty) continue;
               final rawId = (e['id'] ?? '').toString().trim();
@@ -616,18 +633,17 @@ class MessageBuilderService {
                 'content': '\n\n',
                 'tool_calls': calls,
               };
-              final turn = omitClaudeSignatures
-                  ? null
-                  : _providerArtifact(m, claudeTurnArtifactKind);
+              final turn = _providerArtifact(m, claudeTurnArtifactKind);
               if (turn != null && turn.isNotEmpty) {
                 assistantToolMessage[multimodalInternalClaudeTurnKey] = turn;
                 hasClaudeToolTurn = claudeSource != null;
               }
               // Also here: a turn that ran code and then said nothing has no
               // final message below to carry the container.
-              final container = omitClaudeSignatures
-                  ? null
-                  : _providerArtifact(m, claudeContainerArtifactKind);
+              final container = _providerArtifact(
+                m,
+                claudeContainerArtifactKind,
+              );
               if (container != null && container.isNotEmpty) {
                 assistantToolMessage[multimodalInternalClaudeContainerKey] =
                     container;
