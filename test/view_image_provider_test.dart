@@ -261,7 +261,6 @@ List<Map<String, dynamic>> _imageTools(String name) => [
 Future<List<Map<String, dynamic>>> _replayMessages(
   String toolName,
   ToolCallResult tool, {
-  required bool preserveToolTurns,
   String toolCallId = 'call_image',
   String reply = 'red image',
   RequestImageContext? imageContext,
@@ -304,7 +303,6 @@ Future<List<Map<String, dynamic>>> _replayMessages(
     versionSelections: const {},
     currentConversation: null,
     includeToolMessages: true,
-    preserveToolTurns: preserveToolTurns,
   );
   if (imageContext == null) {
     await builder.inlineLocalImages(messages);
@@ -510,7 +508,6 @@ void main() {
           final replay = await _replayMessages(
             'view_image',
             viewed,
-            preserveToolTurns: true,
             reply: reply,
             imageContext: replayContext,
           );
@@ -946,45 +943,41 @@ void main() {
           }
           final tool = chunks.whereType<ToolCallResult>().single;
           expect(tool.metadata![kMcpResultMetadataKey], isNotNull);
-          for (final preserveToolTurns in [false, true]) {
-            final replay = await _replayMessages(
-              toolName,
-              tool,
-              preserveToolTurns: preserveToolTurns,
-              toolCallId: 'previous_image',
-            );
-            expect(
-              replay.singleWhere((m) => m['role'] == 'tool')['content'],
-              result.content,
-            );
-            final replayStart = requests.length;
-            var replayCalls = 0;
-            requestTool = true;
-            await ChatApiService.sendMessageStream(
-              config: config,
-              modelId: model,
-              stream: stream,
-              skipImageParsing: mcp,
-              messages: replay,
-              tools: _imageTools(toolName),
-              onToolCall: (name, args, {toolCallId}) async {
-                replayCalls++;
-                return 'Checked again.';
-              },
-            ).toList();
-            expect(replayCalls, 1);
-            expect(requests.length, replayStart + 2);
-            // Historical images must survive both the initial replay and a
-            // subsequent tool round, without exposing persistence metadata.
-            for (final request in requests.skip(replayStart)) {
-              expect(_imagePayloads(request), [base64Encode(png)]);
-              expect(jsonEncode(request), isNot(contains(file.path)));
-              expect(
-                jsonEncode(request),
-                isNot(contains(kMcpResultMetadataKey)),
-              );
-            }
+
+          final replay = await _replayMessages(
+            toolName,
+            tool,
+            toolCallId: 'previous_image',
+          );
+          expect(
+            replay.singleWhere((m) => m['role'] == 'tool')['content'],
+            result.content,
+          );
+          final replayStart = requests.length;
+          var replayCalls = 0;
+          requestTool = true;
+          await ChatApiService.sendMessageStream(
+            config: config,
+            modelId: model,
+            stream: stream,
+            skipImageParsing: mcp,
+            messages: replay,
+            tools: _imageTools(toolName),
+            onToolCall: (name, args, {toolCallId}) async {
+              replayCalls++;
+              return 'Checked again.';
+            },
+          ).toList();
+          expect(replayCalls, 1);
+          expect(requests.length, replayStart + 2);
+          // Historical images must survive both the initial replay and a
+          // subsequent tool round, without exposing persistence metadata.
+          for (final request in requests.skip(replayStart)) {
+            expect(_imagePayloads(request), [base64Encode(png)]);
+            expect(jsonEncode(request), isNot(contains(file.path)));
+            expect(jsonEncode(request), isNot(contains(kMcpResultMetadataKey)));
           }
+
           await ChatApiService.sendMessageStream(
             config: config.copyWith(
               modelOverrides: {

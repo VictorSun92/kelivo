@@ -28,7 +28,6 @@ import '../../../core/providers/settings_provider.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../core/services/chat/chat_service.dart';
 import '../../../core/services/chat/document_text_extractor.dart';
-import '../../../utils/mcp_structured_image.dart';
 import '../../../core/services/chat/prompt_transformer.dart';
 import '../../../core/services/logging/context_log_models.dart';
 import '../../../core/services/memory/memory_block_builder.dart';
@@ -381,9 +380,10 @@ class MessageBuilderService {
   /// Build API messages list from current conversation state.
   ///
   /// Receives projected history and collapses versions. Attachments come from parts.
-  /// [preserveToolTurns] replays each persisted tool round as its own turn.
-  /// [responsesScope] selects native Responses replay for matching artifacts.
-  /// [claudeSource] keeps ordinary Claude blocks on their original model.
+  /// [includeToolMessages] replays each persisted tool round as its own turn,
+  /// unless the reply's native record can be replayed instead:
+  /// [responsesScope] selects matching Responses artifacts, and [claudeSource]
+  /// the Claude turns recorded by that provider and model.
   /// [googleProviderId] limits Gemini signatures to their original provider.
   List<Map<String, dynamic>> buildApiMessages({
     required List<ChatMessage> messages,
@@ -391,7 +391,6 @@ class MessageBuilderService {
     required Conversation? currentConversation,
     Set<String> imageFilteredRevisions = const {},
     bool includeToolMessages = false,
-    bool preserveToolTurns = false,
     ResponsesReplayScope? responsesScope,
     ({String providerId, String modelId})? claudeSource,
     String? googleProviderId,
@@ -470,22 +469,29 @@ class MessageBuilderService {
           claudeSource != null &&
           m.providerId == claudeSource.providerId &&
           m.modelId == claudeSource.modelId;
-      final omitClaudeSignatures = claudeSource != null && !matchesClaudeSource;
       final omitGoogleSignatures =
           m.role == 'assistant' &&
           googleProviderId != null &&
           m.providerId != googleProviderId;
-      if (includeToolMessages &&
-          !preserveToolTurns &&
-          m.role == 'assistant' &&
-          !omitClaudeSignatures) {
-        thinkingRecovery.readArtifact(
-          _providerArtifact(m, claudeThinkingRecoveryArtifactKind),
-        );
+      final replaysTools = includeToolMessages && m.role == 'assistant';
+      void addToolHistory(List<Map<String, dynamic>> history) {
+        _restoreDelegateReports(m, history, alreadyDelivered);
+        for (final message in history) {
+          identify(message, m.id);
+          ContextSegmentTags.replaceWithSingle(
+            message,
+            source: message['role'] == 'tool'
+                ? ContextSource.toolResult
+                : message['tool_calls'] is List
+                ? ContextSource.toolCall
+                : ContextSource.chatHistory,
+            length: (message['content'] ?? '').toString().length,
+          );
+        }
+        out.addAll(history);
       }
-      if (m.role == 'assistant' &&
-          includeToolMessages &&
-          responsesScope != null) {
+
+      if (replaysTools && responsesScope != null) {
         final history = buildResponsesHistory(
           payload: _providerArtifact(m, responsesTurnArtifactKind),
           scope: responsesScope,
@@ -493,20 +499,7 @@ class MessageBuilderService {
           content: m.content,
         );
         if (history != null) {
-          _restoreDelegateReports(m, history, alreadyDelivered);
-          for (final message in history) {
-            identify(message, m.id);
-            ContextSegmentTags.replaceWithSingle(
-              message,
-              source: message['role'] == 'tool'
-                  ? ContextSource.toolResult
-                  : message['tool_calls'] is List
-                  ? ContextSource.toolCall
-                  : ContextSource.chatHistory,
-              length: (message['content'] ?? '').toString().length,
-            );
-          }
-          out.addAll(history);
+          addToolHistory(history);
           continue;
         }
       }
@@ -514,154 +507,62 @@ class MessageBuilderService {
       if (m.subagentReportBatch != null) {
         content = Delegation.backgroundReportPrompt(m.content);
       }
-      var hasClaudeToolTurn = false;
-      // Signed native blocks belong to the provider/model that produced them.
-      // Tool turns carry their artifact on the tool-call message below.
-      final plainClaudeTurn =
-          includeToolMessages &&
-              !preserveToolTurns &&
-              m.role == 'assistant' &&
-              matchesClaudeSource &&
-              chatService.getToolEventsForMessage(m).isEmpty
-          ? _providerArtifact(m, claudeTurnArtifactKind)
-          : null;
       String? assistantReasoningContent;
       dynamic reasoningDetails;
       if (m.role == 'assistant') {
         assistantReasoningContent = _reasoningContentForToolContinuation(m);
         reasoningDetails = _reasoningDetailsForApi(m);
       }
-      if (includeToolMessages && m.role == 'assistant' && preserveToolTurns) {
+      String? claudeTurn;
+      String? claudeContainer;
+      var replaysClaudeTools = false;
+      if (replaysTools) {
         final history = buildAssistantToolHistory(m.parts);
-        _restoreDelegateReports(m, history.messages, alreadyDelivered);
-        for (final message in history.messages) {
-          identify(message, m.id);
-          ContextSegmentTags.replaceWithSingle(
-            message,
-            source: message['role'] == 'tool'
-                ? ContextSource.toolResult
-                : ContextSource.toolCall,
-            length: (message['content'] ?? '').toString().length,
+        final hasTools = m.parts.any((part) => part is ToolCallPart);
+        final calls = [
+          for (final message in history.messages)
+            ...?(message['tool_calls'] as List?)?.cast<Map<String, dynamic>>(),
+        ];
+        // Signed native blocks belong to the provider and model that produced
+        // them, over the protocol that recorded them.
+        if (matchesClaudeSource) {
+          thinkingRecovery.readArtifact(
+            _providerArtifact(m, claudeThinkingRecoveryArtifactKind),
           );
+          claudeContainer = _providerArtifact(m, claudeContainerArtifactKind);
+          final artifact = _providerArtifact(m, claudeTurnArtifactKind);
+          claudeTurn = hasTools
+              ? answeredClaudeTurn(artifact, calls)
+              : artifact;
+          replaysClaudeTools = calls.isNotEmpty && claudeTurn != null;
         }
-        out.addAll(history.messages);
-        content = history.content;
-        // Persisted parts own the position and exact bytes of each thinking
-        // block. The scalar spans all rounds and must not be repeated here.
-        if (m.parts.any(
-          (part) => part is ReasoningPart || part is ToolCallPart,
-        )) {
-          assistantReasoningContent = history.reasoning;
-        }
-        if (content.isEmpty && history.reasoning == null) {
-          reasoningDetails = null;
-        }
-      } else if (includeToolMessages && m.role == 'assistant') {
-        final events = chatService.getToolEventsForMessage(m);
-        if (events.isNotEmpty) {
-          // Tool-call history is only valid once every call has a result.
-          final hasPendingToolEvent = events.any((e) => e['content'] == null);
-          if (!hasPendingToolEvent) {
-            final calls = <Map<String, dynamic>>[];
-            final toolMessages = <Map<String, dynamic>>[];
-
-            for (int i = 0; i < events.length; i++) {
-              final e = events[i];
-              final metadata = e['metadata'] is Map
-                  ? Map<String, dynamic>.from(e['metadata'] as Map)
-                  : null;
-              if (omitClaudeSignatures) metadata?.remove('anthropic');
-              final name = (e['name'] ?? '').toString().trim();
-              if (name.isEmpty) continue;
-              final rawId = (e['id'] ?? '').toString().trim();
-              final id = rawId.isNotEmpty
-                  ? rawId
-                  : 'call_${m.id.substring(0, m.id.length < 8 ? m.id.length : 8)}_$i';
-
-              Map<String, dynamic> args = const <String, dynamic>{};
-              final a = e['arguments'];
-              if (a is Map) {
-                args = a.map((k, v) => MapEntry(k.toString(), v));
-              }
-              String argumentsJson = '{}';
-              try {
-                argumentsJson = jsonEncode(args);
-              } catch (_) {}
-
-              calls.add({
-                'id': id,
-                'type': 'function',
-                'function': {'name': name, 'arguments': argumentsJson},
-                if (metadata != null || e['server'] == true)
-                  'metadata': {
-                    ...?metadata,
-                    if (e['server'] == true) 'server': true,
-                  },
-              });
-
-              final c = e['content'];
-              toolMessages.add({
-                'role': 'tool',
-                'name': name,
-                'tool_call_id': id,
-                'content': toolResultContentForModel(c?.toString()),
-                if (metadata != null) 'metadata': metadata,
-              });
+        if (replaysClaudeTools) {
+          // The record owns the round boundaries, so its calls share a message.
+          addToolHistory([
+            {
+              'role': 'assistant',
+              'content': '',
+              'tool_calls': calls,
+              multimodalInternalClaudeTurnKey: claudeTurn,
+            },
+            ...history.messages.where((message) => message['role'] == 'tool'),
+          ]);
+        } else {
+          if (claudeSource != null) {
+            // Cards of older versions hold native responses themselves.
+            for (final call in calls) {
+              (call['metadata'] as Map?)?.remove('anthropic');
             }
-
-            _restoreDelegateReports(m, toolMessages, alreadyDelivered);
-            if (calls.isNotEmpty) {
-              final assistantToolMessage = <String, dynamic>{
-                'role': 'assistant',
-                'content': '\n\n',
-                'tool_calls': calls,
-              };
-              final turn = omitClaudeSignatures
-                  ? null
-                  : _providerArtifact(m, claudeTurnArtifactKind);
-              if (turn != null && turn.isNotEmpty) {
-                assistantToolMessage[multimodalInternalClaudeTurnKey] = turn;
-                hasClaudeToolTurn = claudeSource != null;
-              }
-              // Also here: a turn that ran code and then said nothing has no
-              // final message below to carry the container.
-              final container = omitClaudeSignatures
-                  ? null
-                  : _providerArtifact(m, claudeContainerArtifactKind);
-              if (container != null && container.isNotEmpty) {
-                assistantToolMessage[multimodalInternalClaudeContainerKey] =
-                    container;
-              }
-              if (assistantReasoningContent?.isNotEmpty == true) {
-                assistantToolMessage['reasoning_content'] =
-                    assistantReasoningContent;
-              }
-              // The persisted reasoning_details belong to the final round of
-              // this message; attaching them to this synthetic pre-tool
-              // assistant message as well would replay the same reasoning
-              // twice, which OpenRouter/Anthropic reject. Only the final
-              // assistant message below carries them.
-              ContextSegmentTags.replaceWithSingle(
-                assistantToolMessage,
-                source: ContextSource.toolCall,
-                length: (assistantToolMessage['content'] ?? '')
-                    .toString()
-                    .length,
-              );
-              for (final toolMessage in toolMessages) {
-                ContextSegmentTags.replaceWithSingle(
-                  toolMessage,
-                  source: ContextSource.toolResult,
-                  length: (toolMessage['content'] ?? '').toString().length,
-                );
-              }
-              identify(assistantToolMessage, m.id);
-              out.add(assistantToolMessage);
-              for (final toolMessage in toolMessages) {
-                identify(toolMessage, m.id);
-              }
-              out.addAll(toolMessages);
-            }
+          }
+          addToolHistory(history.messages);
+          content = history.content;
+          // Persisted parts own the position and exact bytes of each thinking
+          // block. The scalar spans all rounds and must not be repeated here.
+          if (hasTools || m.parts.any((part) => part is ReasoningPart)) {
+            assistantReasoningContent = history.reasoning;
+          }
+          if (content.isEmpty && history.reasoning == null) {
+            reasoningDetails = null;
           }
         }
       }
@@ -681,8 +582,7 @@ class MessageBuilderService {
       if (content.isEmpty &&
           (assistantReasoningContent?.isEmpty ?? true) &&
           reasoningDetails == null &&
-          (plainClaudeTurn?.isEmpty ?? true) &&
-          !hasClaudeToolTurn &&
+          claudeTurn == null &&
           mediaRefs.isEmpty &&
           !imageFilteredRevisions.contains(m.id) &&
           !_hasUsableAttachmentPart(m)) {
@@ -701,14 +601,12 @@ class MessageBuilderService {
           message[multimodalInternalLiteralTextKey] = frozenUi.exactText;
         }
       } else {
-        if (plainClaudeTurn?.isNotEmpty == true) {
-          message[multimodalInternalClaudeTurnKey] = plainClaudeTurn;
+        // Tool turns carry their record on the tool-call message above.
+        if (claudeTurn != null && !replaysClaudeTools) {
+          message[multimodalInternalClaudeTurnKey] = claudeTurn;
         }
-        final container = omitClaudeSignatures
-            ? null
-            : _providerArtifact(m, claudeContainerArtifactKind);
-        if (container != null && container.isNotEmpty) {
-          message[multimodalInternalClaudeContainerKey] = container;
+        if (claudeContainer != null) {
+          message[multimodalInternalClaudeContainerKey] = claudeContainer;
         }
         final signature = _providerArtifact(
           m,

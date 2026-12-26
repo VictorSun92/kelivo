@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Kelivo/core/models/assistant.dart';
 import 'package:Kelivo/core/models/chat_message.dart';
 import 'package:Kelivo/core/models/conversation.dart';
+import 'package:Kelivo/core/models/message_part.dart';
 import 'package:Kelivo/core/providers/settings_provider.dart';
 import 'package:Kelivo/core/services/chat/chat_service.dart';
 import 'package:Kelivo/core/services/logging/context_log_models.dart';
@@ -19,37 +22,26 @@ class _FakeBuildContext implements BuildContext {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeChatService extends ChatService {
-  _FakeChatService(this._toolEventsByMessageId);
-
-  final Map<String, List<Map<String, dynamic>>> _toolEventsByMessageId;
-
-  @override
-  List<Map<String, dynamic>> getToolEvents(String assistantMessageId) {
-    return List<Map<String, dynamic>>.of(
-      _toolEventsByMessageId[assistantMessageId] ?? const [],
-    );
-  }
-}
-
 ChatMessage _message({
   required String id,
   required String role,
   required String content,
+  List<Map<String, dynamic>> toolEvents = const [],
 }) {
   return ChatMessage(
     id: id,
     role: role,
-    content: content,
+    parts: [
+      for (final event in toolEvents) ToolCallPart(jsonEncode(event)),
+      TextPart(content),
+    ],
     conversationId: 'conversation-1',
   );
 }
 
-MessageBuilderService _service({
-  Map<String, List<Map<String, dynamic>>> toolEvents = const {},
-}) {
+MessageBuilderService _service() {
   return MessageBuilderService(
-    chatService: _FakeChatService(toolEvents),
+    chatService: ChatService(),
     contextProvider: _FakeBuildContext(),
   );
 }
@@ -106,23 +98,24 @@ void main() {
     'enabled buildApiMessages tags chatHistory, toolCall, and toolResult',
     () async {
       await ContextLogger.setEnabled(true);
-      final service = _service(
-        toolEvents: {
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'get_weather',
-              'arguments': {'location': 'Hangzhou'},
-              'content': 'Cloudy 7~13°C',
-            },
-          ],
-        },
-      );
+      final service = _service();
 
       final apiMessages = service.buildApiMessages(
         messages: [
           _message(id: 'u1', role: 'user', content: '杭州天气'),
-          _message(id: 'a1', role: 'assistant', content: '明天多云。'),
+          _message(
+            id: 'a1',
+            role: 'assistant',
+            content: '明天多云。',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'get_weather',
+                'arguments': {'location': 'Hangzhou'},
+                'content': 'Cloudy 7~13°C',
+              },
+            ],
+          ),
         ],
         versionSelections: const {},
         currentConversation: Conversation(title: 'test'),
@@ -148,7 +141,7 @@ void main() {
         ContextSegmentTags.read(toolCall).single['source'],
         ContextSource.toolCall.wireName,
       );
-      expect(ContextSegmentTags.read(toolCall).single['length'], '\n\n'.length);
+      expect(ContextSegmentTags.read(toolCall).single['length'], 0);
 
       expect(
         ContextSegmentTags.read(toolResult).single['source'],

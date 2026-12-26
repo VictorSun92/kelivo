@@ -52,6 +52,43 @@ List<List<Map<String, dynamic>>>? decodeClaudeTurn(Object? payload) {
   }
 }
 
+/// What a reply with tool calls recorded, up to the last response whose client
+/// calls are all in [answered]: the API rejects a call left open. Null when
+/// nothing is left to replay.
+String? answeredClaudeTurn(String? artifact, List<Map> answered) {
+  final stored = decodeClaudeTurn(artifact);
+  final recorded = stored ?? _turnOnCards(answered);
+  if (recorded == null) return null;
+  final ids = {for (final call in answered) call['id'].toString()};
+  final kept = recorded
+      .takeWhile(
+        (response) =>
+            ids.containsAll(toolUseIdsInBlocks(response, clientOnly: true)),
+      )
+      .toList();
+  if (kept.length == stored?.length) return artifact;
+  return kept.isEmpty ? null : encodeClaudeTurn(kept);
+}
+
+/// The turn as recorded before it had its own artifact, in the metadata of its
+/// cards: the responses up to the card's own under `responses`, or before that
+/// its one response as `assistant_blocks`. The fullest card holds them all.
+List<List<Map<String, dynamic>>>? _turnOnCards(Iterable<Map> toolCalls) {
+  List<List<Map<String, dynamic>>>? fullest;
+  for (final call in toolCalls) {
+    final metadata = call['metadata'];
+    final record = metadata is Map ? metadata['anthropic'] : null;
+    if (record is! Map) continue;
+    final responses = _responsesOf(
+      record['responses'] ?? [record['assistant_blocks']],
+    );
+    if (responses != null && responses.length > (fullest?.length ?? 0)) {
+      fullest = responses;
+    }
+  }
+  return fullest;
+}
+
 /// A body edit retains native tool boundaries and opaque thinking. Redistribute
 /// text over its existing slots, as ChatMessage does for rendered parts. Later
 /// thinking whose prefix changed is handled by the normal signature recovery.
@@ -492,20 +529,12 @@ class ClaudeHistory {
     return out;
   }
 
-  /// The turn a persisted assistant message records: the stored turn artifact, or
-  /// for a message written before there was one, the fullest of its cards —
-  /// each held the responses up to the one that last wrote it, so the last
-  /// one written holds them all. Null when nothing recorded any.
+  /// The turn a persisted assistant message records, in its artifact or on its
+  /// cards. Null when nothing recorded any.
   _ReplayedTurn? _readTurn(Map<String, dynamic> m, List toolCalls) {
-    var recorded = decodeClaudeTurn(m[multimodalInternalClaudeTurnKey]);
-    if (recorded == null) {
-      for (final tc in toolCalls.whereType<Map>()) {
-        final responses = _recordedResponses(tc);
-        if (responses != null && responses.length > (recorded?.length ?? 0)) {
-          recorded = responses;
-        }
-      }
-    }
+    final recorded =
+        decodeClaudeTurn(m[multimodalInternalClaudeTurnKey]) ??
+        _turnOnCards(toolCalls.whereType<Map>());
     if (recorded == null) return null;
 
     final recordedBlocks = recorded.expand((blocks) => blocks);
@@ -575,19 +604,6 @@ class ClaudeHistory {
                   (block['id'] ?? '').toString(),
             }
           : skipped,
-    );
-  }
-
-  /// The responses a card written by an earlier version of the app recorded
-  /// in its metadata: the turn's responses up to its own under `responses`,
-  /// or before that its one response as `assistant_blocks`.
-  static List<List<Map<String, dynamic>>>? _recordedResponses(Map tc) {
-    final meta = tc['metadata'];
-    if (meta is! Map) return null;
-    final anthropic = meta['anthropic'];
-    if (anthropic is! Map) return null;
-    return _responsesOf(
-      anthropic['responses'] ?? [anthropic['assistant_blocks']],
     );
   }
 
