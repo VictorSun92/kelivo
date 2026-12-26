@@ -428,225 +428,244 @@ Stream<StreamChunk> sendGoogleStream(
       effective.reasoning.replay != ReasoningReplayPolicy.none;
   final wantsImageOutput = effective.output.contains(Modality.image);
   final lastUserIndex = lastUserInputIndex(messages);
-  // Non-streaming path: use generateContent
-  if (!stream) {
-    final isVertex = config.vertexAI == true;
-    final url = resolveRequestUrl(
-      config,
-      modelId: upstreamModelId,
-      stream: false,
-    );
+  final isVertex = config.vertexAI == true;
 
-    // Extract system messages into systemInstruction (Google Gemini API best practice)
-    String systemPrompt = '';
-    final contents = <Map<String, dynamic>>[];
-    for (int i = 0; i < messages.length; i++) {
-      final msg = messages[i];
-      final sourceStart = contents.length;
-      try {
-        final roleRaw = (msg['role'] ?? 'user').toString();
-        if (roleRaw == 'system') {
-          final s = (msg['content'] ?? '').toString();
-          if (s.isNotEmpty) {
-            systemPrompt = systemPrompt.isEmpty ? s : '$systemPrompt\n\n$s';
-          }
-          continue;
+  // Extract system messages into systemInstruction (Google Gemini API best practice)
+  String systemPrompt = '';
+  final contents = <Map<String, dynamic>>[];
+  for (int i = 0; i < messages.length; i++) {
+    final msg = messages[i];
+    final sourceStart = contents.length;
+    try {
+      final roleRaw = (msg['role'] ?? 'user').toString();
+      if (roleRaw == 'system') {
+        final s = (msg['content'] ?? '').toString();
+        if (s.isNotEmpty) {
+          systemPrompt = systemPrompt.isEmpty ? s : '$systemPrompt\n\n$s';
         }
-        final role = roleRaw == 'assistant' ? 'model' : 'user';
-        if (roleRaw == 'tool') {
-          _addGoogleFunctionResponseParts(
-            contents,
-            await _googleFunctionResponsePartsFromToolMessage(
-              msg,
-              canImageInput: effective.input.contains(Modality.image),
-            ),
-          );
-          continue;
-        }
-        if (roleRaw == 'assistant' && msg['tool_calls'] is List) {
-          final parts = <Map<String, dynamic>>[];
-          final raw = _geminiHistoryText(msg);
-          if (raw.trim().isNotEmpty && raw.trim() != '\n\n') {
-            parts.add({'text': raw});
-          }
-          for (final tc in msg['tool_calls'] as List) {
-            if (tc is! Map) continue;
-            final part = _googleFunctionCallPartFromToolCall(tc);
-            if (part != null) parts.add(part);
-          }
-          if (persistGeminiThoughtSigs) {
-            _ensureGeminiFunctionCallThoughtSig(parts);
-          }
-          if (parts.isNotEmpty) contents.add({'role': 'model', 'parts': parts});
-          continue;
-        }
-        final isLast = i == lastUserIndex;
-        final parts = <Map<String, dynamic>>[];
-        parts.addAll(
-          await NativeInputAttachments(
-            config: config,
-            spec: effective,
-            protocol: NativeInputProtocol.gemini,
-          ).build(msg, userPaths: isLast ? userImagePaths : null),
+        continue;
+      }
+      final role = roleRaw == 'assistant' ? 'model' : 'user';
+      if (roleRaw == 'tool') {
+        _addGoogleFunctionResponseParts(
+          contents,
+          await _googleFunctionResponsePartsFromToolMessage(
+            msg,
+            canImageInput: effective.input.contains(Modality.image),
+          ),
         );
-        final meta = _geminiHistoryMeta(msg);
-        final raw = meta.cleanedText;
-        final seenSources = <String>{};
-        String normalizeSrc(String src) => SandboxPathResolver.dedupeKey(src);
+        continue;
+      }
+      if (roleRaw == 'assistant' && msg['tool_calls'] is List) {
+        final parts = <Map<String, dynamic>>[];
+        final raw = _geminiHistoryText(msg);
+        if (raw.trim().isNotEmpty && raw.trim() != '\n\n') {
+          parts.add({'text': raw});
+        }
+        for (final tc in msg['tool_calls'] as List) {
+          if (tc is! Map) continue;
+          final part = _googleFunctionCallPartFromToolCall(tc);
+          if (part != null) parts.add(part);
+        }
+        if (persistGeminiThoughtSigs) {
+          _ensureGeminiFunctionCallThoughtSig(parts);
+        }
+        if (parts.isNotEmpty) contents.add({'role': 'model', 'parts': parts});
+        continue;
+      }
+      final isLast = i == lastUserIndex;
+      final parts = <Map<String, dynamic>>[];
+      parts.addAll(
+        await NativeInputAttachments(
+          config: config,
+          spec: effective,
+          protocol: NativeInputProtocol.gemini,
+        ).build(msg, userPaths: isLast ? userImagePaths : null),
+      );
+      final meta = _geminiHistoryMeta(msg);
+      final raw = meta.cleanedText;
+      final seenSources = <String>{};
+      String normalizeSrc(String src) => SandboxPathResolver.dedupeKey(src);
 
-        // Semantic media detection only - custom attachment markers are not
-        // recognized. Attachments arrive via structured media-path keys /
-        // userImagePaths, plus Markdown ![](...).
-        final hasMarkdownImages = shouldParseMarkdownImages(
+      // Only parse images if there are images to process.
+      // Semantic media detection only - custom attachment markers are not
+      // recognized. Attachments arrive via structured media-path keys /
+      // userImagePaths, plus Markdown ![](...).
+      final hasMarkdownImages = shouldParseMarkdownImages(
+        raw,
+        skipImageParsing: skipImageParsing,
+      );
+      final internalMediaRefs = parseInternalMediaRefs(
+        msg[multimodalInternalMediaPathsKey],
+      );
+      // Consume injected media refs for user and assistant history turns.
+      final hasInternalMedia = internalMediaRefs.isNotEmpty;
+      final hasAttachedImages =
+          isLast && role == 'user' && (userImagePaths?.isNotEmpty == true);
+
+      if (hasMarkdownImages || hasAttachedImages || hasInternalMedia) {
+        final parsed = await parseTextAndImages(
           raw,
+          literalText: internalLiteralText(msg),
+          imageReferences: internalImageReferences(msg),
+          // Gemini API 目前无法直接拉取远程 http(s) 图片
+          allowRemoteImages: false,
+          allowLocalImages: true,
+          keepRemoteMarkdownText: true,
           skipImageParsing: skipImageParsing,
         );
-        final internalMediaRefs = parseInternalMediaRefs(
-          msg[multimodalInternalMediaPathsKey],
+        if (parsed.text.isNotEmpty) parts.add({'text': parsed.text});
+        // Images extracted from this message's text
+        for (final ref in parsed.images) {
+          final normalized = normalizeSrc(ref.src);
+          if (!seenSources.add(normalized)) continue;
+          if (ref.kind == 'data') {
+            final mime = mimeFromDataUrl(ref.src);
+            final idx = ref.src.indexOf('base64,');
+            if (idx > 0) {
+              final b64 = ref.src.substring(idx + 7);
+              parts.add({
+                'inlineData': {'mimeType': mime, 'data': b64},
+              });
+            } else {
+              // If malformed data URL, include as plain text fallback
+              parts.add({'text': ref.src});
+            }
+          } else if (ref.kind == 'path') {
+            final mime = mimeFromPath(ref.src);
+            final b64 = await tryEncodeBase64File(ref.src, withPrefix: false);
+            if (b64 == null) continue;
+            parts.add({
+              'inlineData': {'mimeType': mime, 'data': b64},
+            });
+          } else {
+            // Remote URL: Gemini official API doesn't fetch http(s) here; keep short reference
+            parts.add({'text': '(image) ${ref.src}'});
+          }
+        }
+        final supplementalRefs = supplementalMediaRefs(
+          internalRaw: msg[multimodalInternalMediaPathsKey],
+          userPaths: userImagePaths,
+          includeUserPaths: hasAttachedImages,
         );
-        // Consume injected media refs for user and assistant history turns.
-        final hasInternalMedia = internalMediaRefs.isNotEmpty;
-        final hasAttachedImages =
-            isLast && role == 'user' && (userImagePaths?.isNotEmpty == true);
-        if (hasMarkdownImages || hasAttachedImages || hasInternalMedia) {
-          final parsed = await parseTextAndImages(
-            raw,
-            literalText: internalLiteralText(msg),
-            imageReferences: internalImageReferences(msg),
-            // Gemini API 目前无法直接拉取远程 http(s) 图片
-            allowRemoteImages: false,
-            allowLocalImages: true,
-            keepRemoteMarkdownText: true,
-            skipImageParsing: skipImageParsing,
-          );
-          if (parsed.text.isNotEmpty) parts.add({'text': parsed.text});
-          for (final ref in parsed.images) {
-            final normalized = normalizeSrc(ref.src);
+        if (supplementalRefs.isNotEmpty) {
+          for (final mediaRef in supplementalRefs) {
+            final p = mediaRef.uri;
+            final inputMime = mimeForInternalMediaRef(mediaRef);
+            if (role == 'user' &&
+                (isAudioMime(inputMime) ||
+                    isVideoMime(inputMime) ||
+                    isPdfMime(inputMime))) {
+              continue;
+            }
+            final normalized = normalizeSrc(p);
             if (!seenSources.add(normalized)) continue;
-            if (ref.kind == 'data') {
-              final mime = mimeFromDataUrl(ref.src);
-              final idx = ref.src.indexOf('base64,');
+            if (p.startsWith('data:')) {
+              final mime = mimeForInternalMediaRef(mediaRef);
+              final idx = p.indexOf('base64,');
               if (idx > 0) {
-                final b64 = ref.src.substring(idx + 7);
+                final b64 = p.substring(idx + 7);
                 parts.add({
                   'inlineData': {'mimeType': mime, 'data': b64},
                 });
-              } else {
-                parts.add({'text': ref.src});
               }
-            } else if (ref.kind == 'path') {
-              final mime = mimeFromPath(ref.src);
-              final b64 = await tryEncodeBase64File(ref.src, withPrefix: false);
+            } else if (!(p.startsWith('http://') || p.startsWith('https://'))) {
+              final mime = mimeForInternalMediaRef(mediaRef);
+              final b64 = await tryEncodeBase64File(p, withPrefix: false);
               if (b64 == null) continue;
               parts.add({
                 'inlineData': {'mimeType': mime, 'data': b64},
               });
             } else {
-              parts.add({'text': '(image) ${ref.src}'});
-            }
-          }
-          final supplementalRefs = supplementalMediaRefs(
-            internalRaw: msg[multimodalInternalMediaPathsKey],
-            userPaths: userImagePaths,
-            includeUserPaths: hasAttachedImages,
-          );
-          if (supplementalRefs.isNotEmpty) {
-            for (final mediaRef in supplementalRefs) {
-              final p = mediaRef.uri;
-              final inputMime = mimeForInternalMediaRef(mediaRef);
-              if (role == 'user' &&
-                  (isAudioMime(inputMime) ||
-                      isVideoMime(inputMime) ||
-                      isPdfMime(inputMime))) {
-                continue;
-              }
-              final normalized = normalizeSrc(p);
-              if (!seenSources.add(normalized)) continue;
-              if (p.startsWith('data:')) {
-                final mime = mimeForInternalMediaRef(mediaRef);
-                final idx = p.indexOf('base64,');
-                if (idx > 0) {
-                  final b64 = p.substring(idx + 7);
-                  parts.add({
-                    'inlineData': {'mimeType': mime, 'data': b64},
-                  });
-                }
-              } else if (!(p.startsWith('http://') ||
-                  p.startsWith('https://'))) {
-                final mime = mimeForInternalMediaRef(mediaRef);
-                final b64 = await tryEncodeBase64File(p, withPrefix: false);
-                if (b64 == null) continue;
-                parts.add({
-                  'inlineData': {'mimeType': mime, 'data': b64},
-                });
-              } else {
-                parts.add({'text': '(image) $p'});
-              }
-            }
-          }
-        } else {
-          if (raw.isNotEmpty) parts.add({'text': raw});
-        }
-        // YouTube URL ingestion as fileData parts (Gemini official API)
-        // Only inject on the last user message of this request.
-        if (role == 'user' && isLast && enableYoutube) {
-          final urls = extractYouTubeUrls(raw);
-          for (final u in urls) {
-            // Vertex AI requires mimeType for fileData
-            if (isVertex) {
-              parts.add({
-                'fileData': {'fileUri': u, 'mimeType': 'video/*'},
-              });
-            } else {
-              parts.add({
-                'fileData': {'fileUri': u},
-              });
+              // http url fallback reference text
+              parts.add({'text': '(image) $p'});
             }
           }
         }
-        if (role == 'model') {
-          applyGeminiThoughtSignatures(
-            meta,
-            parts,
-            attachDummyWhenMissing: persistGeminiThoughtSigs,
-          );
-        }
-        contents.add({'role': role, 'parts': parts});
-      } finally {
-        RequestHistoryContext.mark(msg, contents.skip(sourceStart));
+      } else {
+        // No images, use simple text content
+        if (raw.isNotEmpty) parts.add({'text': raw});
       }
+      // YouTube URL ingestion as fileData parts (Gemini official API)
+      // Only inject on the last user message of this request.
+      if (role == 'user' && isLast && enableYoutube) {
+        final urls = extractYouTubeUrls(raw);
+        for (final u in urls) {
+          // Vertex AI requires mimeType for fileData
+          if (isVertex) {
+            parts.add({
+              'fileData': {'fileUri': u, 'mimeType': 'video/*'},
+            });
+          } else {
+            parts.add({
+              'fileData': {'fileUri': u},
+            });
+          }
+        }
+      }
+      if (role == 'model') {
+        applyGeminiThoughtSignatures(
+          meta,
+          parts,
+          attachDummyWhenMissing: persistGeminiThoughtSigs,
+        );
+      }
+      contents.add({'role': role, 'parts': parts});
+    } finally {
+      RequestHistoryContext.mark(msg, contents.skip(sourceStart));
     }
+  }
 
-    // Map OpenAI-style tools to Gemini functionDeclarations (MCP)
-    List<Map<String, dynamic>>? geminiTools;
-    if (tools != null && tools.isNotEmpty) {
-      final decls = <Map<String, dynamic>>[];
-      for (final t in tools) {
-        final fn = (t['function'] as Map<String, dynamic>?);
-        if (fn == null) continue;
-        final name = (fn['name'] ?? '').toString();
-        if (name.isEmpty) continue;
-        final desc = (fn['description'] ?? '').toString();
-        final params = (fn['parameters'] as Map?)?.cast<String, dynamic>();
-        final d = <String, dynamic>{
-          'name': name,
-          if (desc.isNotEmpty) 'description': desc,
-        };
-        if (params != null) {
-          d['parameters'] = cleanSchemaForGemini(
-            params,
-            stringEnumOnly: true,
-            vertexAI: isVertex,
-          );
-        }
-        decls.add(d);
+  // Map OpenAI-style tools to Gemini functionDeclarations (MCP)
+  List<Map<String, dynamic>>? geminiTools;
+  if (tools != null && tools.isNotEmpty) {
+    final decls = <Map<String, dynamic>>[];
+    for (final t in tools) {
+      final fn = (t['function'] as Map<String, dynamic>?);
+      if (fn == null) continue;
+      final name = (fn['name'] ?? '').toString();
+      if (name.isEmpty) continue;
+      final desc = (fn['description'] ?? '').toString();
+      final params = (fn['parameters'] as Map?)?.cast<String, dynamic>();
+      final d = <String, dynamic>{
+        'name': name,
+        if (desc.isNotEmpty) 'description': desc,
+      };
+      if (params != null) {
+        // Google Gemini requires strict JSON Schema compliance
+        // Fix array properties that are missing 'items' field
+        final cleanedParams = cleanSchemaForGemini(
+          params,
+          stringEnumOnly: true,
+          vertexAI: isVertex,
+        );
+        d['parameters'] = cleanedParams;
       }
-      if (decls.isNotEmpty) {
-        geminiTools = [
-          {'functionDeclarations': decls},
-        ];
-      }
+      decls.add(d);
     }
+    if (decls.isNotEmpty) {
+      geminiTools = [
+        {'functionDeclarations': decls},
+      ];
+    }
+  }
+  final toolsArr = _buildGeminiToolsArray(
+    builtIns: builtIns,
+    allowCoexistence: mixedBuiltInAndFunctionTools,
+    geminiTools: geminiTools,
+  );
+  final geminiToolConfig = buildGeminiToolConfig(
+    tools: toolsArr,
+    allowServerSideToolInvocations: mixedBuiltInAndFunctionTools && !isVertex,
+  );
+
+  // Non-streaming path: use generateContent
+  if (!stream) {
+    final url = resolveRequestUrl(
+      config,
+      modelId: upstreamModelId,
+      stream: false,
+    );
 
     final requestHeaders = <String, String>{'Content-Type': 'application/json'};
     if (isVertex) {
@@ -669,16 +688,6 @@ Stream<StreamChunk> sendGoogleStream(
       modelId,
       baseHeaders: requestHeaders,
       assistantHeaders: extraHeaders,
-    );
-
-    final toolsArr = _buildGeminiToolsArray(
-      builtIns: builtIns,
-      allowCoexistence: mixedBuiltInAndFunctionTools,
-      geminiTools: geminiTools,
-    );
-    final geminiToolConfig = buildGeminiToolConfig(
-      tools: toolsArr,
-      allowServerSideToolInvocations: mixedBuiltInAndFunctionTools && !isVertex,
     );
 
     final generationConfig = <String, dynamic>{
@@ -932,239 +941,8 @@ Stream<StreamChunk> sendGoogleStream(
   final qp = Map<String, String>.from(uriBase.queryParameters);
   qp['alt'] = 'sse';
   final uri = uriBase.replace(queryParameters: qp);
-  final isVertex = config.vertexAI == true;
-
-  // Extract system messages into systemInstruction (Google Gemini API best practice)
-  String systemPrompt = '';
-  final contents = <Map<String, dynamic>>[];
-  for (int i = 0; i < messages.length; i++) {
-    final msg = messages[i];
-    final sourceStart = contents.length;
-    try {
-      final roleRaw = (msg['role'] ?? 'user').toString();
-      if (roleRaw == 'system') {
-        final s = (msg['content'] ?? '').toString();
-        if (s.isNotEmpty) {
-          systemPrompt = systemPrompt.isEmpty ? s : '$systemPrompt\n\n$s';
-        }
-        continue;
-      }
-      final role = roleRaw == 'assistant' ? 'model' : 'user';
-      if (roleRaw == 'tool') {
-        _addGoogleFunctionResponseParts(
-          contents,
-          await _googleFunctionResponsePartsFromToolMessage(
-            msg,
-            canImageInput: effective.input.contains(Modality.image),
-          ),
-        );
-        continue;
-      }
-      if (roleRaw == 'assistant' && msg['tool_calls'] is List) {
-        final parts = <Map<String, dynamic>>[];
-        final raw = _geminiHistoryText(msg);
-        if (raw.trim().isNotEmpty && raw.trim() != '\n\n') {
-          parts.add({'text': raw});
-        }
-        for (final tc in msg['tool_calls'] as List) {
-          if (tc is! Map) continue;
-          final part = _googleFunctionCallPartFromToolCall(tc);
-          if (part != null) parts.add(part);
-        }
-        if (persistGeminiThoughtSigs) {
-          _ensureGeminiFunctionCallThoughtSig(parts);
-        }
-        if (parts.isNotEmpty) contents.add({'role': 'model', 'parts': parts});
-        continue;
-      }
-      final isLast = i == lastUserIndex;
-      final parts = <Map<String, dynamic>>[];
-      parts.addAll(
-        await NativeInputAttachments(
-          config: config,
-          spec: effective,
-          protocol: NativeInputProtocol.gemini,
-        ).build(msg, userPaths: isLast ? userImagePaths : null),
-      );
-      final meta = _geminiHistoryMeta(msg);
-      final raw = meta.cleanedText;
-      final seenSources = <String>{};
-      String normalizeSrc(String src) => SandboxPathResolver.dedupeKey(src);
-
-      // Only parse images if there are images to process.
-      // Semantic media detection only - custom attachment markers are not
-      // recognized. Attachments arrive via structured media-path keys /
-      // userImagePaths, plus Markdown ![](...).
-      final hasMarkdownImages = shouldParseMarkdownImages(
-        raw,
-        skipImageParsing: skipImageParsing,
-      );
-      final internalMediaRefs = parseInternalMediaRefs(
-        msg[multimodalInternalMediaPathsKey],
-      );
-      // Consume injected media refs for user and assistant history turns.
-      final hasInternalMedia = internalMediaRefs.isNotEmpty;
-      final hasAttachedImages =
-          isLast && role == 'user' && (userImagePaths?.isNotEmpty == true);
-
-      if (hasMarkdownImages || hasAttachedImages || hasInternalMedia) {
-        final parsed = await parseTextAndImages(
-          raw,
-          literalText: internalLiteralText(msg),
-          imageReferences: internalImageReferences(msg),
-          // Gemini API 目前无法直接拉取远程 http(s) 图片
-          allowRemoteImages: false,
-          allowLocalImages: true,
-          keepRemoteMarkdownText: true,
-          skipImageParsing: skipImageParsing,
-        );
-        if (parsed.text.isNotEmpty) parts.add({'text': parsed.text});
-        // Images extracted from this message's text
-        for (final ref in parsed.images) {
-          final normalized = normalizeSrc(ref.src);
-          if (!seenSources.add(normalized)) continue;
-          if (ref.kind == 'data') {
-            final mime = mimeFromDataUrl(ref.src);
-            final idx = ref.src.indexOf('base64,');
-            if (idx > 0) {
-              final b64 = ref.src.substring(idx + 7);
-              parts.add({
-                'inlineData': {'mimeType': mime, 'data': b64},
-              });
-            } else {
-              // If malformed data URL, include as plain text fallback
-              parts.add({'text': ref.src});
-            }
-          } else if (ref.kind == 'path') {
-            final mime = mimeFromPath(ref.src);
-            final b64 = await tryEncodeBase64File(ref.src, withPrefix: false);
-            if (b64 == null) continue;
-            parts.add({
-              'inlineData': {'mimeType': mime, 'data': b64},
-            });
-          } else {
-            // Remote URL: Gemini official API doesn't fetch http(s) here; keep short reference
-            parts.add({'text': '(image) ${ref.src}'});
-          }
-        }
-        final supplementalRefs = supplementalMediaRefs(
-          internalRaw: msg[multimodalInternalMediaPathsKey],
-          userPaths: userImagePaths,
-          includeUserPaths: hasAttachedImages,
-        );
-        if (supplementalRefs.isNotEmpty) {
-          for (final mediaRef in supplementalRefs) {
-            final p = mediaRef.uri;
-            final inputMime = mimeForInternalMediaRef(mediaRef);
-            if (role == 'user' &&
-                (isAudioMime(inputMime) ||
-                    isVideoMime(inputMime) ||
-                    isPdfMime(inputMime))) {
-              continue;
-            }
-            final normalized = normalizeSrc(p);
-            if (!seenSources.add(normalized)) continue;
-            if (p.startsWith('data:')) {
-              final mime = mimeForInternalMediaRef(mediaRef);
-              final idx = p.indexOf('base64,');
-              if (idx > 0) {
-                final b64 = p.substring(idx + 7);
-                parts.add({
-                  'inlineData': {'mimeType': mime, 'data': b64},
-                });
-              }
-            } else if (!(p.startsWith('http://') || p.startsWith('https://'))) {
-              final mime = mimeForInternalMediaRef(mediaRef);
-              final b64 = await tryEncodeBase64File(p, withPrefix: false);
-              if (b64 == null) continue;
-              parts.add({
-                'inlineData': {'mimeType': mime, 'data': b64},
-              });
-            } else {
-              // http url fallback reference text
-              parts.add({'text': '(image) $p'});
-            }
-          }
-        }
-      } else {
-        // No images, use simple text content
-        if (raw.isNotEmpty) parts.add({'text': raw});
-      }
-      // YouTube URL ingestion as fileData parts (Gemini official API)
-      // Only inject on the last user message of this request.
-      if (role == 'user' && isLast && enableYoutube) {
-        final urls = extractYouTubeUrls(raw);
-        for (final u in urls) {
-          // Vertex AI requires mimeType for fileData
-          if (isVertex) {
-            parts.add({
-              'fileData': {'fileUri': u, 'mimeType': 'video/*'},
-            });
-          } else {
-            parts.add({
-              'fileData': {'fileUri': u},
-            });
-          }
-        }
-      }
-      if (role == 'model') {
-        applyGeminiThoughtSignatures(
-          meta,
-          parts,
-          attachDummyWhenMissing: persistGeminiThoughtSigs,
-        );
-      }
-      contents.add({'role': role, 'parts': parts});
-    } finally {
-      RequestHistoryContext.mark(msg, contents.skip(sourceStart));
-    }
-  }
-
   bool expectImage = wantsImageOutput;
   bool receivedImage = false;
-
-  // Map OpenAI-style tools to Gemini functionDeclarations (MCP)
-  List<Map<String, dynamic>>? geminiTools;
-  if (tools != null && tools.isNotEmpty) {
-    final decls = <Map<String, dynamic>>[];
-    for (final t in tools) {
-      final fn = (t['function'] as Map<String, dynamic>?);
-      if (fn == null) continue;
-      final name = (fn['name'] ?? '').toString();
-      if (name.isEmpty) continue;
-      final desc = (fn['description'] ?? '').toString();
-      final params = (fn['parameters'] as Map?)?.cast<String, dynamic>();
-      final d = <String, dynamic>{
-        'name': name,
-        if (desc.isNotEmpty) 'description': desc,
-      };
-      if (params != null) {
-        // Google Gemini requires strict JSON Schema compliance
-        // Fix array properties that are missing 'items' field
-        final cleanedParams = cleanSchemaForGemini(
-          params,
-          stringEnumOnly: true,
-          vertexAI: isVertex,
-        );
-        d['parameters'] = cleanedParams;
-      }
-      decls.add(d);
-    }
-    if (decls.isNotEmpty) {
-      geminiTools = [
-        {'functionDeclarations': decls},
-      ];
-    }
-  }
-  final toolsArr = _buildGeminiToolsArray(
-    builtIns: builtIns,
-    allowCoexistence: mixedBuiltInAndFunctionTools,
-    geminiTools: geminiTools,
-  );
-  final geminiToolConfig = buildGeminiToolConfig(
-    tools: toolsArr,
-    allowServerSideToolInvocations: mixedBuiltInAndFunctionTools && !isVertex,
-  );
 
   // Maintain a rolling conversation for multi-round tool calls
   List<Map<String, dynamic>> convo = List<Map<String, dynamic>>.from(contents);
