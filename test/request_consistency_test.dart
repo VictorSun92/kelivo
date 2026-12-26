@@ -27,12 +27,6 @@ import 'support/claude_test_api.dart' show sseRound;
 
 class _Context extends Fake implements BuildContext {}
 
-class _Chat extends ChatService {
-  @override
-  List<Map<String, dynamic>> getToolEvents(String assistantMessageId) =>
-      const [];
-}
-
 const _tools = <Map<String, dynamic>>[
   {
     'type': 'function',
@@ -740,7 +734,7 @@ void main() {
             ],
           );
           final builder = MessageBuilderService(
-            chatService: _Chat(),
+            chatService: ChatService(),
             contextProvider: _Context(),
             providerArtifactLookup: (_, kind) =>
                 kind == claudeTurnArtifactKind ? artifacts.last.payload : null,

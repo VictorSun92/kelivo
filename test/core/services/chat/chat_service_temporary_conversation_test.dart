@@ -452,7 +452,6 @@ void main() {
                 versionSelections: {},
                 currentConversation: null,
                 includeToolMessages: true,
-                preserveToolTurns: !claude,
                 claudeSource: claude
                     ? (providerId: config.id, modelId: model)
                     : null,
@@ -667,7 +666,6 @@ void main() {
               versionSelections: {},
               currentConversation: null,
               includeToolMessages: true,
-              preserveToolTurns: !claude,
               claudeSource: claude
                   ? (providerId: config.id, modelId: 'claude-sonnet-4-6')
                   : null,

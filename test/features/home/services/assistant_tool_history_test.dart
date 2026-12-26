@@ -86,7 +86,6 @@ void main() {
         versionSelections: {},
         currentConversation: null,
         includeToolMessages: true,
-        preserveToolTurns: true,
       );
       expect(history.map((message) => message['role']), [
         'user',
@@ -243,7 +242,6 @@ void main() {
             versionSelections: const {},
             currentConversation: Conversation(title: 'test'),
             includeToolMessages: true,
-            preserveToolTurns: true,
           );
           await ChatApiService.sendMessageStream(
             config: config,

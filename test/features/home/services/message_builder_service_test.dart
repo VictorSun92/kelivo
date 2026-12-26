@@ -28,20 +28,9 @@ class _FakeBuildContext implements BuildContext {
 }
 
 class _FakeChatService extends ChatService {
-  _FakeChatService(
-    this._toolEventsByMessageId, {
-    this.persistedMessages = const [],
-  });
+  _FakeChatService({this.persistedMessages = const []});
 
-  final Map<String, List<Map<String, dynamic>>> _toolEventsByMessageId;
   final List<ChatMessage> persistedMessages;
-
-  @override
-  List<Map<String, dynamic>> getToolEvents(String assistantMessageId) {
-    return List<Map<String, dynamic>>.of(
-      _toolEventsByMessageId[assistantMessageId] ?? const [],
-    );
-  }
 
   @override
   List<ChatMessage> getMessages(String conversationId) {
@@ -56,15 +45,26 @@ ChatMessage _message({
   required String role,
   required String content,
   String? reasoningText,
+  List<Map<String, dynamic>>? toolEvents,
+  String? providerId,
+  String? modelId,
   String? groupId,
   int version = 0,
 }) {
   return ChatMessage(
     id: id,
     role: role,
-    content: content,
+    parts: [
+      if (toolEvents != null && reasoningText?.isNotEmpty == true)
+        ReasoningPart(reasoningText!),
+      for (final event in toolEvents ?? const [])
+        ToolCallPart(jsonEncode(event)),
+      TextPart(content),
+    ],
     conversationId: 'conversation-1',
     reasoningText: reasoningText,
+    providerId: providerId,
+    modelId: modelId,
     groupId: groupId,
     version: version,
   );
@@ -75,7 +75,7 @@ void main() {
     'inlineLocalImages leaves all tool text and typed images to the provider',
     () async {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final dir = await Directory.systemTemp.createTemp('image_error_history_');
@@ -114,7 +114,7 @@ void main() {
 
   test('collapseVersions 按真实版本号选择消息', () {
     final service = MessageBuilderService(
-      chatService: _FakeChatService(const {}),
+      chatService: _FakeChatService(),
       contextProvider: _FakeBuildContext(),
     );
 
@@ -144,7 +144,7 @@ void main() {
   group('MessageBuilderService.parseInputFromMessage', () {
     test('reads image/file parts without marker strings', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final message = ChatMessage(
@@ -167,7 +167,7 @@ void main() {
       'skips unavailable parts for API media and keeps mime on documents',
       () {
         final service = MessageBuilderService(
-          chatService: _FakeChatService(const {}),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
         );
         final input = service.parseInputFromMessage(
@@ -204,7 +204,7 @@ void main() {
 
     test('TextPart-only content does not decode legacy attachment markers', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final message = ChatMessage(
@@ -229,7 +229,7 @@ void main() {
   group('MessageBuilderService.parseInputFromApiMap', () {
     test('uses content text and internal media paths only', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final input = service.parseInputFromApiMap({
@@ -248,7 +248,7 @@ void main() {
 
     test('reads structured map media refs and preserves mime', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final input = service.parseInputFromApiMap({
@@ -270,7 +270,7 @@ void main() {
       'image/png FilePart enters imagePaths when includeMediaFilePathsAsImages',
       () {
         final service = MessageBuilderService(
-          chatService: _FakeChatService(const {}),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
         );
         final input = service.parseInputFromMessage(
@@ -295,7 +295,7 @@ void main() {
 
     test('默认将视频和音频 FilePart 纳入媒体路径供 API 使用', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -329,7 +329,7 @@ void main() {
 
     test('编辑恢复草稿时不把视频和音频 FilePart 伪装成图片', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -367,7 +367,7 @@ void main() {
   group('MessageBuilderService.buildApiMessages media paths', () {
     test('pure-attachment user message emits structured media paths', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = service.buildApiMessages(
@@ -396,7 +396,7 @@ void main() {
 
     test('assistant ImagePart gets media paths too', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = service.buildApiMessages(
@@ -426,7 +426,7 @@ void main() {
 
     test('unavailable parts are omitted from media paths', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = service.buildApiMessages(
@@ -463,7 +463,7 @@ void main() {
 
     test('pure PDF FilePart-only user message appears in buildApiMessages', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = service.buildApiMessages(
@@ -525,7 +525,7 @@ void main() {
 
     test('audio FilePart is detectable without processUserMessagesForApi', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService(const {}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = service.buildApiMessages(
@@ -570,7 +570,7 @@ void main() {
       'compression background survives M and is not a persisted user prompt',
       () {
         final service = MessageBuilderService(
-          chatService: _FakeChatService({}),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
         );
         final messages = service.buildApiMessages(
@@ -624,16 +624,7 @@ void main() {
 
     test('有工具调用时会把 reasoning_content 回填到 assistant tool 消息', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'get_weather',
-              'arguments': {'location': 'Hangzhou', 'date': '2026-04-25'},
-              'content': 'Cloudy 7~13°C',
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -644,6 +635,14 @@ void main() {
             id: 'a1',
             role: 'assistant',
             content: '明天多云，7 到 13 度。',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'get_weather',
+                'arguments': {'location': 'Hangzhou', 'date': '2026-04-25'},
+                'content': 'Cloudy 7~13°C',
+              },
+            ],
             reasoningText: '先判断日期，再查询天气。',
           ),
         ],
@@ -661,25 +660,15 @@ void main() {
             message['role'] == 'assistant' && message['tool_calls'] == null,
       );
 
-      expect(assistantToolMessage['content'], '\n\n');
       expect(assistantToolMessage['reasoning_content'], '先判断日期，再查询天气。');
-      expect(finalAssistantMessage['reasoning_content'], '先判断日期，再查询天气。');
+      expect(finalAssistantMessage.containsKey('reasoning_content'), isFalse);
     });
 
     test(
-      'a stored Claude turn rides on the tool message, the container on both',
+      'a stored Claude turn rides on the tool message, the container on the final',
       () {
         final service = MessageBuilderService(
-          chatService: _FakeChatService({
-            'a1': [
-              {
-                'id': 'srvtoolu_1',
-                'name': 'web_fetch',
-                'arguments': {'url': 'https://example.com'},
-                'content': '{}',
-              },
-            ],
-          }),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
           providerArtifactLookup: (message, kind) => switch (kind) {
             claudeTurnArtifactKind => '[[{"type":"text","text":"hi"}]]',
@@ -691,11 +680,26 @@ void main() {
         final apiMessages = service.buildApiMessages(
           messages: [
             _message(id: 'u1', role: 'user', content: '看看'),
-            _message(id: 'a1', role: 'assistant', content: 'hi'),
+            _message(
+              id: 'a1',
+              role: 'assistant',
+              providerId: 'claude',
+              modelId: 'opus',
+              content: 'hi',
+              toolEvents: [
+                {
+                  'id': 'srvtoolu_1',
+                  'name': 'web_fetch',
+                  'arguments': {'url': 'https://example.com'},
+                  'content': '{}',
+                },
+              ],
+            ),
           ],
           versionSelections: const {},
           currentConversation: Conversation(title: 'test'),
           includeToolMessages: true,
+          claudeSource: (providerId: 'claude', modelId: 'opus'),
         );
 
         final toolMessage = apiMessages.firstWhere(
@@ -705,10 +709,6 @@ void main() {
         expect(
           toolMessage[multimodalInternalClaudeTurnKey],
           '[[{"type":"text","text":"hi"}]]',
-        );
-        expect(
-          toolMessage[multimodalInternalClaudeContainerKey],
-          '{"id":"container_1"}',
         );
         expect(finalMessage[multimodalInternalClaudeTurnKey], isNull);
         expect(
@@ -724,7 +724,7 @@ void main() {
             '{"text":{"k":"thoughtSignature","v":"vertex-signature"}}';
         const legacy = '<!-- gemini_thought_signatures:$signature -->';
         final service = MessageBuilderService(
-          chatService: _FakeChatService({}),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
           providerArtifactLookup: (message, kind) =>
               kind == geminiThoughtSignatureArtifactKind ? signature : null,
@@ -758,7 +758,7 @@ void main() {
 
     test('a stored Gemini signature rides on the final assistant message', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
         providerArtifactLookup: (message, kind) =>
             kind == geminiThoughtSignatureArtifactKind && message.id == 'a1'
@@ -786,39 +786,43 @@ void main() {
       'a turn that ran code and said nothing still carries its container',
       () {
         final service = MessageBuilderService(
-          chatService: _FakeChatService({
-            'a1': [
-              {
-                'id': 'srvtoolu_1',
-                'name': 'code_execution',
-                'arguments': {'code': 'print(1)'},
-                'content': '{"stdout":"1\\n"}',
-              },
-            ],
-          }),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
-          providerArtifactLookup: (message, kind) =>
-              kind == claudeContainerArtifactKind
-              ? '{"id":"container_1"}'
-              : null,
+          providerArtifactLookup: (message, kind) => switch (kind) {
+            claudeTurnArtifactKind =>
+              '[[{"type":"server_tool_use","id":"srvtoolu_1"}]]',
+            claudeContainerArtifactKind => '{"id":"container_1"}',
+            _ => null,
+          },
         );
 
         final apiMessages = service.buildApiMessages(
           messages: [
             _message(id: 'u1', role: 'user', content: '跑一下'),
-            _message(id: 'a1', role: 'assistant', content: ''),
+            _message(
+              id: 'a1',
+              role: 'assistant',
+              providerId: 'claude',
+              modelId: 'opus',
+              content: '',
+              toolEvents: [
+                {
+                  'id': 'srvtoolu_1',
+                  'name': 'code_execution',
+                  'arguments': {'code': 'print(1)'},
+                  'content': '{"stdout":"1\\n"}',
+                },
+              ],
+            ),
           ],
           versionSelections: const {},
           currentConversation: Conversation(title: 'test'),
           includeToolMessages: true,
+          claudeSource: (providerId: 'claude', modelId: 'opus'),
         );
 
-        expect(apiMessages.last['role'], 'tool');
-        final toolMessage = apiMessages.firstWhere(
-          (message) => message['tool_calls'] is List,
-        );
         expect(
-          toolMessage[multimodalInternalClaudeContainerKey],
+          apiMessages.last[multimodalInternalClaudeContainerKey],
           '{"id":"container_1"}',
         );
       },
@@ -826,16 +830,7 @@ void main() {
 
     test('reasoningText 为空时不会伪造 reasoning_content', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'get_date',
-              'arguments': <String, dynamic>{},
-              'content': '2026-04-24',
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -846,6 +841,14 @@ void main() {
             id: 'a1',
             role: 'assistant',
             content: '今天是 2026-04-24。',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'get_date',
+                'arguments': <String, dynamic>{},
+                'content': '2026-04-24',
+              },
+            ],
             reasoningText: '',
           ),
         ],
@@ -863,22 +866,13 @@ void main() {
             message['role'] == 'assistant' && message['tool_calls'] == null,
       );
 
-      expect(assistantToolMessage.containsKey('reasoning_content'), isFalse);
+      expect(assistantToolMessage['reasoning_content'], isEmpty);
       expect(finalAssistantMessage.containsKey('reasoning_content'), isFalse);
     });
 
     test('reasoning_details 只挂在最终 assistant 消息，不重复到 tool call 消息', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'get_weather',
-              'arguments': {'location': 'Hangzhou'},
-              'content': 'Cloudy 7~13°C',
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -895,7 +889,18 @@ void main() {
           ChatMessage(
             id: 'a1',
             role: 'assistant',
-            content: '明天多云，7 到 13 度。',
+            parts: [
+              for (final event in [
+                {
+                  'id': 'call_1',
+                  'name': 'get_weather',
+                  'arguments': {'location': 'Hangzhou'},
+                  'content': 'Cloudy 7~13°C',
+                },
+              ])
+                ToolCallPart(jsonEncode(event)),
+              const TextPart('明天多云，7 到 13 度。'),
+            ],
             conversationId: 'conversation-1',
             reasoningSegmentsJson:
                 '{"v":2,"segments":[],"reasoningDetails":[{"type":"reasoning.text","text":"final round thinking","signature":"sig-final"}]}',
@@ -924,33 +929,36 @@ void main() {
 
     test('恢复工具回答续写时只发送 tool call 和 tool result', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'ask_user_input_v0',
-              'arguments': {
-                'questions': [
-                  {
-                    'id': 'scope',
-                    'question': '选哪个范围？',
-                    'type': 'single',
-                    'options': ['最小', '完整'],
-                  },
-                ],
-              },
-              'content':
-                  '{"type":"ask_user_answer","answers":{"scope":{"type":"single","value":"完整","custom":false,"skipped":false}}}',
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
       final apiMessages = service.buildApiMessages(
         messages: [
           _message(id: 'u1', role: 'user', content: '开始吧'),
-          _message(id: 'a1', role: 'assistant', content: ''),
+          _message(
+            id: 'a1',
+            role: 'assistant',
+            content: '',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'ask_user_input_v0',
+                'arguments': {
+                  'questions': [
+                    {
+                      'id': 'scope',
+                      'question': '选哪个范围？',
+                      'type': 'single',
+                      'options': ['最小', '完整'],
+                    },
+                  ],
+                },
+                'content':
+                    '{"type":"ask_user_answer","answers":{"scope":{"type":"single","value":"完整","custom":false,"skipped":false}}}',
+              },
+            ],
+          ),
         ],
         versionSelections: const {},
         currentConversation: Conversation(title: 'test'),
@@ -986,16 +994,6 @@ void main() {
       );
       final service = MessageBuilderService(
         chatService: _FakeChatService(
-          {
-            'a1': [
-              {
-                'id': 'call_1',
-                'name': 'get-current-time',
-                'arguments': {'timeZone': 'Asia/Shanghai'},
-                'content': 'Friday, 2026-04-24 15:25:41',
-              },
-            ],
-          },
           persistedMessages: [
             _message(id: 'u1', role: 'user', content: '现在几点了'),
             persistedAssistant,
@@ -1014,31 +1012,12 @@ void main() {
         includeToolMessages: true,
       );
 
-      final assistantToolMessage = apiMessages.firstWhere(
-        (message) =>
-            message['role'] == 'assistant' && message['tool_calls'] is List,
-      );
-      final finalAssistantMessage = apiMessages.lastWhere(
-        (message) =>
-            message['role'] == 'assistant' && message['tool_calls'] == null,
-      );
-
-      expect(assistantToolMessage['reasoning_content'], '先调用时间工具，再整理成中文时间。');
-      expect(finalAssistantMessage['reasoning_content'], '先调用时间工具，再整理成中文时间。');
+      expect(apiMessages.last['reasoning_content'], '先调用时间工具，再整理成中文时间。');
     });
 
     test('关闭 OpenAI 工具消息重建时不额外注入 assistant tool 消息', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'get_weather',
-              'arguments': {'location': 'Hangzhou'},
-              'content': 'Cloudy',
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -1049,6 +1028,14 @@ void main() {
             id: 'a1',
             role: 'assistant',
             content: '明天多云。',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'get_weather',
+                'arguments': {'location': 'Hangzhou'},
+                'content': 'Cloudy',
+              },
+            ],
             reasoningText: '先查日期，再查天气。',
           ),
         ],
@@ -1065,49 +1052,52 @@ void main() {
 
     test('工具历史会保留 provider 元数据供 Claude 和 Gemini 重放', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'lookup',
-              'arguments': {'query': 'Kelivo'},
-              'content': '{"result":"ok"}',
-              'metadata': {
-                'anthropic': {
-                  'assistant_blocks': [
-                    {
-                      'type': 'thinking',
-                      'thinking': '需要查询资料。',
-                      'signature': 'sig-claude',
-                    },
-                    {
-                      'type': 'tool_use',
-                      'id': 'call_1',
-                      'name': 'lookup',
-                      'input': {'query': 'Kelivo'},
-                    },
-                  ],
-                },
-                'google': {
-                  'part': {
-                    'functionCall': {
-                      'name': 'lookup',
-                      'args': {'query': 'Kelivo'},
-                    },
-                    'thoughtSignature': 'sig-gemini',
-                  },
-                },
-              },
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
       final apiMessages = service.buildApiMessages(
         messages: [
           _message(id: 'u1', role: 'user', content: '查 Kelivo'),
-          _message(id: 'a1', role: 'assistant', content: '查到了。'),
+          _message(
+            id: 'a1',
+            role: 'assistant',
+            content: '查到了。',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'lookup',
+                'arguments': {'query': 'Kelivo'},
+                'content': '{"result":"ok"}',
+                'metadata': {
+                  'anthropic': {
+                    'assistant_blocks': [
+                      {
+                        'type': 'thinking',
+                        'thinking': '需要查询资料。',
+                        'signature': 'sig-claude',
+                      },
+                      {
+                        'type': 'tool_use',
+                        'id': 'call_1',
+                        'name': 'lookup',
+                        'input': {'query': 'Kelivo'},
+                      },
+                    ],
+                  },
+                  'google': {
+                    'part': {
+                      'functionCall': {
+                        'name': 'lookup',
+                        'args': {'query': 'Kelivo'},
+                      },
+                      'thoughtSignature': 'sig-gemini',
+                    },
+                  },
+                },
+              },
+            ],
+          ),
         ],
         versionSelections: const {},
         currentConversation: Conversation(title: 'test'),
@@ -1140,26 +1130,29 @@ void main() {
         'google': <String, dynamic>{'thought_signature': 'sig-create-memory'},
       };
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_mem',
-              'name': 'create_memory',
-              'arguments': {'content': 'note'},
-              'content': '{"ok":true}',
-              'metadata': {
-                'google': {'extra_content': extraContent},
-              },
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
       final apiMessages = service.buildApiMessages(
         messages: [
           _message(id: 'u1', role: 'user', content: 'remember this'),
-          _message(id: 'a1', role: 'assistant', content: 'saved'),
+          _message(
+            id: 'a1',
+            role: 'assistant',
+            content: 'saved',
+            toolEvents: [
+              {
+                'id': 'call_mem',
+                'name': 'create_memory',
+                'arguments': {'content': 'note'},
+                'content': '{"ok":true}',
+                'metadata': {
+                  'google': {'extra_content': extraContent},
+                },
+              },
+            ],
+          ),
         ],
         versionSelections: const {},
         currentConversation: Conversation(title: 'test'),
@@ -1179,35 +1172,38 @@ void main() {
 
     test('未完成的工具占位事件不会被重建为 API tool call', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({
-          'a1': [
-            {
-              'id': 'call_1',
-              'name': 'create_memory',
-              'arguments': {'content': 'test'},
-              'content': null,
-              'metadata': {
-                'anthropic': {
-                  'assistant_blocks': [
-                    {
-                      'type': 'tool_use',
-                      'id': 'call_1',
-                      'name': 'create_memory',
-                      'input': {'content': 'test'},
-                    },
-                  ],
-                },
-              },
-            },
-          ],
-        }),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
       final apiMessages = service.buildApiMessages(
         messages: [
           _message(id: 'u1', role: 'user', content: '记一下'),
-          _message(id: 'a1', role: 'assistant', content: '稍后继续。'),
+          _message(
+            id: 'a1',
+            role: 'assistant',
+            content: '稍后继续。',
+            toolEvents: [
+              {
+                'id': 'call_1',
+                'name': 'create_memory',
+                'arguments': {'content': 'test'},
+                'content': null,
+                'metadata': {
+                  'anthropic': {
+                    'assistant_blocks': [
+                      {
+                        'type': 'tool_use',
+                        'id': 'call_1',
+                        'name': 'create_memory',
+                        'input': {'content': 'test'},
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          ),
           _message(id: 'u2', role: 'user', content: 'ok'),
         ],
         versionSelections: const {},
@@ -1232,7 +1228,7 @@ void main() {
 
     test('user 消息会附带内部 revision id，strip 后不再出现', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -1268,7 +1264,7 @@ void main() {
 
     test('native context survives the assistant message limit', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final payload = NativeCompactionPayload(
@@ -1318,7 +1314,7 @@ void main() {
 
     test('WorldBook 注入后的最终裁剪会限制发送消息数', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       // prepareApiMessages injects WorldBook against the full history, then
@@ -1355,7 +1351,7 @@ void main() {
 
     test('上下文裁剪会丢掉历史图片消息并保留内部 revision id', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
 
@@ -1414,7 +1410,7 @@ void main() {
 
     test('无限制上下文不会裁掉一千条以上的消息', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = <Map<String, dynamic>>[
@@ -1441,7 +1437,7 @@ void main() {
 
     test('上下文裁剪回退到工具轮次的 user 起点', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = <Map<String, dynamic>>[
@@ -1496,7 +1492,7 @@ void main() {
 
     test('上下文裁剪会保留完整的 assistant tool call 与 tool result', () {
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
       );
       final apiMessages = <Map<String, dynamic>>[
@@ -1582,7 +1578,7 @@ void main() {
     }
 
     MessageBuilderService serviceWithOcr() => MessageBuilderService(
-      chatService: _FakeChatService({}),
+      chatService: _FakeChatService(),
       contextProvider: _FakeBuildContext(),
       ocrHandler: (imagePaths, {revisionId, session, requestId}) async => 'ocr',
     );
@@ -1716,7 +1712,7 @@ void main() {
 
       final ocrCalls = <List<String>>[];
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
         ocrHandler: (imagePaths, {revisionId, session, requestId}) async {
           ocrCalls.add(List<String>.of(imagePaths));
@@ -1801,7 +1797,7 @@ void main() {
       await settings.loaded;
 
       final service = MessageBuilderService(
-        chatService: _FakeChatService({}),
+        chatService: _FakeChatService(),
         contextProvider: _FakeBuildContext(),
         ocrHandler: (imagePaths, {revisionId, session, requestId}) async =>
             'ocr',
@@ -1871,7 +1867,7 @@ void main() {
         await settings.loaded;
 
         final service = MessageBuilderService(
-          chatService: _FakeChatService({}),
+          chatService: _FakeChatService(),
           contextProvider: _FakeBuildContext(),
         );
 

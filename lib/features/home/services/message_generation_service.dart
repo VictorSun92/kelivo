@@ -253,8 +253,6 @@ class MessageGenerationService {
       versionSelections: versionSelections,
       currentConversation: currentConversation,
       includeToolMessages: includeToolMessages,
-      // Claude replays its rounds from the native turn artifact instead.
-      preserveToolTurns: !usesClaudeHistory,
       googleProviderId: kind == ProviderKind.google ? providerKey : null,
       claudeSource: usesClaudeHistory
           ? (providerId: providerKey, modelId: modelId)

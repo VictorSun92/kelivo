@@ -205,7 +205,6 @@ void main() {
             versionSelections: {},
             currentConversation: null,
             includeToolMessages: true,
-            preserveToolTurns: true,
             responsesScope: responsesReplayScope(config, 'deepseek-flash'),
           );
           final executed = <String>[];
@@ -424,7 +423,6 @@ void main() {
             versionSelections: const {},
             currentConversation: conversation,
             includeToolMessages: true,
-            preserveToolTurns: true,
             responsesScope: responsesReplayScope(config, modelId),
           );
           await ChatApiService.sendMessageStream(
