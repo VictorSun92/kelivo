@@ -910,7 +910,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo.ShareExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -1016,7 +1016,7 @@
 					"-lfakefs",
 					"-lsqlite3",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -1101,7 +1101,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo.ShareExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -1267,7 +1267,7 @@
 					"-lfakefs",
 					"-lsqlite3",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -1320,7 +1320,7 @@
 					"-lfakefs",
 					"-lsqlite3",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -1348,7 +1348,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo.GenerationActivityExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo.GenerationActivityExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -1377,7 +1377,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo.GenerationActivityExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo.GenerationActivityExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -1406,7 +1406,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo.GenerationActivityExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo.GenerationActivityExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -1436,7 +1436,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = psyche.kelivo.ShareExtension;
+				PRODUCT_BUNDLE_IDENTIFIER = victor.kelivo.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;

@@ -136,7 +136,7 @@
 	<key>KelivoBundledRootfsVersion</key>
 	<string>alpine-3.21.3-r5</string>
 	<key>KelivoShareAppGroup</key>
-	<string>group.psyche.kelivo</string>
+	<string>group.com.lalve.sign2.2</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
