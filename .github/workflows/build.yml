@@ -190,7 +190,9 @@ jobs:
 
       - name: 🧰 准备 iSH 沙箱产物
         run: |
-          brew install meson ninja llvm lld
+          # fakefsify 依赖 libarchive；Homebrew 不会把它链接到默认搜索路径
+          brew install meson ninja llvm lld libarchive
+          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig"
           ios/sandbox/ensure_artifacts.sh
 
       - name: 🏗️ 构建 iOS (无签名)
