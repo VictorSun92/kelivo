@@ -162,6 +162,7 @@ dependencies:
   super_drag_and_drop: ^0.9.1
   json_events: ^1.2.2
   json_schema: ^5.2.2
+  flutter_webrtc: ^1.8.0
 
 dev_dependencies:
   vector_graphics_compiler: ^1.3.0

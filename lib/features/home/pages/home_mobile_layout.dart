@@ -19,6 +19,7 @@ import '../../../shared/animations/widgets.dart';
 import '../../../shared/widgets/ios_tactile.dart';
 import '../../chat/widgets/frosted/chat_frosted_backdrop.dart';
 import '../../chat/widgets/chat_assistant_background.dart';
+import '../../voice_call/pages/voice_call_page.dart';
 import '../widgets/assistant_avatar.dart';
 import '../widgets/assistant_entry_actions.dart';
 import 'package:Kelivo/theme/app_font_weights.dart';
@@ -259,6 +260,18 @@ class HomeMobileScaffold extends StatelessWidget {
               ],
             ),
       actions: [
+        IosIconButton(
+          size: 20,
+          minSize: 44,
+          onTap: () {
+            onDismissKeyboard();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const VoiceCallPage()),
+            );
+          },
+          semanticLabel: '通话验证版',
+          icon: Lucide.Phone,
+        ),
         IosIconButton(
           size: 20,
           minSize: 44,
